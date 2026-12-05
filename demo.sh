@@ -23,6 +23,7 @@ run() { echo "\$ $*"; "$@"; echo "[exit $?]"; }
 start() { # bs
   rm -f $IMG; mkdir -p $M
   $MKE2FS -q -F -t ext4 -b $1 -I 256 -E root_owner=$(id -u):$(id -g) -O inline_data $IMG 16M >/dev/null 2>&1 || $MKE2FS -F -t ext4 -b $1 -I 256 -E root_owner=$(id -u):$(id -g) -O inline_data $IMG 16M
+  head -c 50 /dev/zero | tr "\0" A > $W/src50; $DEBUGFS -w -R "write $W/src50 f" $IMG >/dev/null 2>&1; echo "pre-mount: $($DEBUGFS -R "stat /f" $IMG 2>&1 | grep -E "Flags|Size:" | tr "\n" " ")"
   $FUSE -f $IMG $M -o rw >$W/fuse.log 2>&1 &
   FPID=$!
   for i in $(seq 50); do mountpoint -q $M && break; sleep 0.2; done
@@ -35,7 +36,7 @@ stop() {
   echo "--- e2fsck -fn:"; $FSCK -fn $IMG 2>&1; echo "[e2fsck exit $?]"
 }
 dbg() { for f in "$@"; do echo "--- debugfs stat /$f:"; $DEBUGFS -R "stat /$f" $IMG 2>&1 | cat ; echo "--- debugfs dump /$f | xxd:"; $DEBUGFS -R "dump /$f $W/dump.out" $IMG 2>&1; xxd $W/dump.out; rm -f $W/dump.out; done; }
-mk50() { head -c 50 /dev/zero | tr '\0' 'A' > $M/$1; }
+mk50() { :; }
 scen() { # bs name then commands via function
   echo; echo "=================== bs=$1 scenario $2 ==================="
   start $1 || return
