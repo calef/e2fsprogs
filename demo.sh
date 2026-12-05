@@ -4,7 +4,7 @@ SRC=$1
 W=$PWD/work; mkdir -p $W
 MKE2FS=$SRC/misc/mke2fs; FUSE=$SRC/misc/fuse2fs; DUMPE=$SRC/misc/dumpe2fs
 FSCK=$SRC/e2fsck/e2fsck; DEBUGFS=$SRC/debugfs/debugfs
-export MKE2FS_CONFIG=/dev/null
+export MKE2FS_CONFIG=$SRC/misc/mke2fs.conf
 cat > $W/ft.py <<'PY'
 import os, sys
 op, path, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
@@ -34,7 +34,7 @@ stop() {
   echo "--- dumpe2fs -h:"; $DUMPE -h $IMG 2>&1 | grep -E 'Filesystem (state|features)|Errors behavior|error|Error'
   echo "--- e2fsck -fn:"; $FSCK -fn $IMG 2>&1; echo "[e2fsck exit $?]"
 }
-dbg() { for f in "$@"; do echo "--- debugfs stat /$f:"; $DEBUGFS -R "stat /$f" $IMG 2>&1 | grep -E 'Size|Flags|Type|Size of extra|Inode:' ; echo "--- debugfs dump /$f | xxd:"; $DEBUGFS -R "dump /$f $W/dump.out" $IMG 2>&1; xxd $W/dump.out; rm -f $W/dump.out; done; }
+dbg() { for f in "$@"; do echo "--- debugfs stat /$f:"; $DEBUGFS -R "stat /$f" $IMG 2>&1 | cat ; echo "--- debugfs dump /$f | xxd:"; $DEBUGFS -R "dump /$f $W/dump.out" $IMG 2>&1; xxd $W/dump.out; rm -f $W/dump.out; done; }
 mk50() { head -c 50 /dev/zero | tr '\0' 'A' > $M/$1; }
 scen() { # bs name then commands via function
   echo; echo "=================== bs=$1 scenario $2 ==================="
