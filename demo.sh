@@ -23,7 +23,7 @@ run() { echo "\$ $*"; "$@"; echo "[exit $?]"; }
 start() { # bs
   rm -f $IMG; mkdir -p $M
   $MKE2FS -q -F -t ext4 -b $1 -I 256 -E root_owner=$(id -u):$(id -g) -O inline_data $IMG 16M >/dev/null 2>&1 || $MKE2FS -F -t ext4 -b $1 -I 256 -E root_owner=$(id -u):$(id -g) -O inline_data $IMG 16M
-  head -c 50 /dev/zero | tr "\0" A > $W/src50; $DEBUGFS -w -R "write $W/src50 f" $IMG >/dev/null 2>&1; echo "pre-mount: $($DEBUGFS -R "stat /f" $IMG 2>&1 | grep -E "Flags|Size:" | tr "\n" " ")"
+  head -c 50 /dev/zero | tr "\0" A > $W/src50; $DEBUGFS -w -R "write $W/src50 f" $IMG >/dev/null 2>&1; $DEBUGFS -w -R "set_inode_field /f uid $(id -u)" $IMG >/dev/null 2>&1; $DEBUGFS -w -R "set_inode_field /f gid $(id -g)" $IMG >/dev/null 2>&1; echo "pre-mount: $($DEBUGFS -R "stat /f" $IMG 2>&1 | grep -E "Flags|Size:" | tr "\n" " ")"
   $FUSE -f $IMG $M -o rw >$W/fuse.log 2>&1 &
   FPID=$!
   for i in $(seq 50); do mountpoint -q $M && break; sleep 0.2; done
