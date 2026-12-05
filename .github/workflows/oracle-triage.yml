@@ -62,14 +62,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: nifeos/nife
-          ref: ed1a33c122
+          ref: ed1a33c12202574ea4f79be111a244be4c1543c4
           path: nife
-          fetch-depth: 0
       - name: Packages and the detail patch
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq busybox-static btrfs-progs e2fsprogs qemu-system-x86 kmod
-          cd nife && git checkout -q ed1a33c122 && patch -p1 < ../triage/repro/oracle-detail.patch
+          cd nife && patch -p1 < ../triage/repro/oracle-detail.patch
           qemu-system-x86_64 --version | head -1; debugfs -V 2>&1 | head -1; uname -r
       - name: Build the oracle
         run: cd nife && cargo build --release --manifest-path tools/ext4_oracle/Cargo.toml --bin ext4_oracle_linux
