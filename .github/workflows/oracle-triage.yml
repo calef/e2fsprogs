@@ -55,7 +55,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [crash, delalloc, concurrent, sparse, journal]
+        part: [enospc]
     steps:
       - uses: actions/checkout@v4
         with:
