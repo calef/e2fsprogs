@@ -667,6 +667,29 @@ out:
 }
 
 /*
+ * Zero the inline data past offset by storing only its first offset
+ * bytes, which also shrinks the system.data extended attribute.
+ */
+static errcode_t ext2fs_file_zero_inline_past_offset(ext2_file_t file,
+						     ext2_off64_t offset)
+{
+	ext2_filsys fs = file->fs;
+	size_t size;
+	errcode_t retval;
+
+	retval = ext2fs_inline_data_get(fs, file->ino, &file->inode,
+					file->buf, &size);
+	if (retval || offset >= size)
+		return retval;
+	retval = ext2fs_inline_data_set(fs, file->ino, &file->inode,
+					file->buf, offset);
+	if (retval)
+		return retval;
+	/* Setting system.data can move the EA block; reload the inode. */
+	return ext2fs_read_inode(fs, file->ino, &file->inode);
+}
+
+/*
  * This function sets the size of the file, truncating it if necessary
  *
  */
@@ -695,6 +718,35 @@ errcode_t ext2fs_file_set_size2(ext2_file_t file, ext2_off64_t size)
 		retval = ext2fs_write_inode(file->fs, file->ino, &file->inode);
 		if (retval)
 			return retval;
+	}
+
+	/*
+	 * An inline-data file has no blocks to map or to punch, unless it
+	 * is truncated to zero, which ext2fs_punch() handles below.
+	 */
+	if ((file->inode.i_flags & EXT4_INLINE_DATA_FL) && size) {
+		size_t inline_size;
+
+		if (size < old_size)
+			return ext2fs_file_zero_inline_past_offset(file, size);
+		retval = ext2fs_inline_data_size(file->fs, file->ino,
+						 &inline_size);
+		if (retval || size <= inline_size)
+			return retval;
+		/*
+		 * Like ext4_setattr(), move the data to a block when the
+		 * file grows past what can be stored inline.
+		 */
+		retval = ext2fs_inline_data_expand(file->fs, file->ino);
+		if (retval)
+			return retval;
+		retval = ext2fs_read_inode(file->fs, file->ino, &file->inode);
+		if (retval)
+			return retval;
+		retval = ext2fs_inode_size_set(file->fs, &file->inode, size);
+		if (retval)
+			return retval;
+		return ext2fs_write_inode(file->fs, file->ino, &file->inode);
 	}
 
 	retval = ext2fs_file_zero_past_offset(file, size);
