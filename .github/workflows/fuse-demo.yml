@@ -1,0 +1,39 @@
+name: fuse-demo
+on:
+  push:
+    branches: [scratch/fuse-inline-demo]
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [unpatched, v3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+      - uses: actions/checkout@v4
+        with:
+          repository: calef/e2fsprogs
+          ref: ${{ matrix.tree == 'unpatched' && '1145c902e8f9f9c75ea7af1291d35610acbb3e91' || '7ca7cbdb47930ee8b04449ab4828132db0d89355' }}
+          path: src
+      - name: deps
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libfuse3-dev fuse3 pkg-config gettext python3 xxd
+      - name: build
+        run: |
+          cd src && git log -1 --oneline
+          ./configure --enable-fuse2fs 2>&1 | tail -n 15
+          make -j4 >build.log 2>&1 || { tail -50 build.log; exit 1; }
+          ls -l misc/fuse2fs misc/mke2fs misc/dumpe2fs debugfs/debugfs e2fsck/e2fsck
+      - name: demo
+        run: |
+          ls -l /dev/fuse; id
+          bash harness/demo.sh "$PWD/src" 2>&1 | tee demo-${{ matrix.tree }}.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: demo-${{ matrix.tree }}
+          path: demo-${{ matrix.tree }}.log
