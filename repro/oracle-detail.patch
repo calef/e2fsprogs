@@ -1,0 +1,66 @@
+diff -ru a/tools/ext4_oracle/src/bin/ext4_oracle_linux/host.rs b/tools/ext4_oracle/src/bin/ext4_oracle_linux/host.rs
+--- a/tools/ext4_oracle/src/bin/ext4_oracle_linux/host.rs	2026-12-05 06:49:50.382821650 +0000
++++ b/tools/ext4_oracle/src/bin/ext4_oracle_linux/host.rs	2026-12-05 06:49:50.429532715 +0000
+@@ -737,7 +737,24 @@
+                 }
+                 None => {
+                     self.wrong += 1;
+-                    Some(format!("wrong: {}", nearest(state, &model.states)))
++                    Some(format!(
++                        "wrong: {}; GOT {}",
++                        nearest(state, &model.states),
++                        state
++                            .iter()
++                            .map(|e| match e {
++                                None => "absent".to_string(),
++                                Some((b, a)) => format!(
++                                    "{} bytes {}{} attrs {:?}",
++                                    b.len(),
++                                    b.iter().take(96).map(|x| format!("{x:02x}")).collect::<String>(),
++                                    if b.len() > 96 { "..." } else { "" },
++                                    a.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>()
++                                ),
++                            })
++                            .collect::<Vec<_>>()
++                            .join(" | ")
++                    ))
+                 }
+             },
+             Verdict::Refused { stage, why, read } => {
+diff -ru a/tools/ext4_oracle/src/bin/ext4_oracle_linux/maturity/sweep.rs b/tools/ext4_oracle/src/bin/ext4_oracle_linux/maturity/sweep.rs
+--- a/tools/ext4_oracle/src/bin/ext4_oracle_linux/maturity/sweep.rs	2026-12-05 06:49:50.338801925 +0000
++++ b/tools/ext4_oracle/src/bin/ext4_oracle_linux/maturity/sweep.rs	2026-12-05 06:49:50.429207593 +0000
+@@ -381,7 +381,13 @@
+             .collect();
+         match group.place(&mine) {
+             Some((_, c)) => caught |= c,
+-            None => return Err(format!("writer {g}: {}", group.nearest(&mine))),
++            None => {
++                let got: Vec<String> = mine
++                    .iter()
++                    .map(|(n, f)| format!("{n}={}", work::format_file(f)))
++                    .collect();
++                return Err(format!("writer {g}: {}; GOT {}", group.nearest(&mine), got.join(" | ")));
++            }
+         }
+     }
+     Ok(caught)
+@@ -581,7 +587,17 @@
+                                     .or_else(|| k.keys().find(|n| !d.contains_key(*n)))
+                             )),
+                             Err(why) => Some(format!("debugfs refused: {why}")),
+-                        },
++                        }
++                        .map(|m| {
++                            let plain = Command::new("debugfs").args(["-R", "ls -p /"]).arg(&path).output().unwrap();
++                            let cat = Command::new("debugfs").args(["-c", "-R", "ls -p /"]).arg(&path).output().unwrap();
++                            let names = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).lines().filter(|l| l.split('/').count() >= 7).count();
++                            format!(
++                                "{m}; DEBUGFS exit {:?} names {} stderr {:?}; DEBUGFS-C exit {:?} names {} stderr {:?}",
++                                plain.status.code(), names(&plain), String::from_utf8_lossy(&plain.stderr).trim(),
++                                cat.status.code(), names(&cat), String::from_utf8_lossy(&cat.stderr).trim()
++                            )
++                        }),
+                         _ => None,
+                     };
+                     verdicts.lock().unwrap()[i] = Some((verdict, disagreement));

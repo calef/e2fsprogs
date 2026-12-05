@@ -1,0 +1,96 @@
+# Scratch: triage of an ext4 crash oracle's disagreements. Not for upstream.
+name: oracle-triage
+on:
+  push:
+    branches: [scratch/oracle-triage]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reproducer:
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [master, maint]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: triage
+      - name: Build e2fsprogs ${{ matrix.ref }}
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq build-essential pkg-config
+          git clone -q --depth 1 -b ${{ matrix.ref }} https://github.com/tytso/e2fsprogs.git src
+          cd src && git log -1 --format='e2fsprogs %H %cd %s'
+          ./configure -q && make -j"$(nproc)" -s libs progs >/dev/null
+      - name: Reproducer without the kernel (block, then inode bitmap)
+        run: |
+          cd src
+          for kind in block inode; do
+              echo "######## $kind"
+              KEEP_IMAGE=$RUNNER_TEMP/$kind.img MKE2FS=./misc/mke2fs DEBUGFS=./debugfs/debugfs \
+                  sh ../triage/repro/stale-bitmap-csum.sh $kind
+          done
+      - name: The runner's kernel reads the same images
+        run: |
+          echo "kernel $(uname -r)"
+          for kind in block inode; do
+              echo "######## $kind, read-only loop mount"
+              sudo mkdir -p /mnt/t
+              sudo dmesg -C
+              sudo mount -o loop,ro "$RUNNER_TEMP/$kind.img" /mnt/t
+              ls -l /mnt/t; cat /mnt/t/target
+              sudo umount /mnt/t
+              echo "######## $kind, read-write mount, then an allocating write"
+              sudo mount -o loop "$RUNNER_TEMP/$kind.img" /mnt/t
+              cat /mnt/t/target
+              sudo sh -c 'for i in $(seq 1 40); do head -c 65536 /dev/urandom > /mnt/t/f$i; done; sync' || echo "write failed: $?"
+              sudo umount /mnt/t || true
+              sudo dmesg | grep -i ext4 || true
+          done
+  oracle:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [crash, delalloc, concurrent, sparse, journal]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: triage
+      - uses: actions/checkout@v4
+        with:
+          repository: nifeos/nife
+          ref: ed1a33c122
+          path: nife
+          fetch-depth: 0
+      - name: Packages and the detail patch
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq busybox-static btrfs-progs e2fsprogs qemu-system-x86 kmod
+          cd nife && git checkout -q ed1a33c122 && patch -p1 < ../triage/repro/oracle-detail.patch
+          qemu-system-x86_64 --version | head -1; debugfs -V 2>&1 | head -1; uname -r
+      - name: Build the oracle
+        run: cd nife && cargo build --release --manifest-path tools/ext4_oracle/Cargo.toml --bin ext4_oracle_linux
+      - name: Run
+        run: |
+          cd nife
+          helpers/open-kvm.sh
+          kernel="$RUNNER_TEMP/vmlinuz"
+          sudo cp "/boot/vmlinuz-$(uname -r)" "$kernel"; sudo chown "$(id -u)" "$kernel"
+          bin=tools/ext4_oracle/target/release/ext4_oracle_linux
+          if [ "${{ matrix.part }}" = crash ]; then
+              $bin sweep "$RUNNER_TEMP/work" "$kernel" "/lib/modules/$(uname -r)" > "$RUNNER_TEMP/out.txt" 2> "$RUNNER_TEMP/err.txt" || echo "exit $?"
+          else
+              $bin maturity "$RUNNER_TEMP/work" "$kernel" "/lib/modules/$(uname -r)" ${{ matrix.part }} 1 > "$RUNNER_TEMP/out.txt" 2> "$RUNNER_TEMP/err.txt" || echo "exit $?"
+          fi
+          cat "$RUNNER_TEMP/out.txt"
+          grep -E "readers:|wrong:|GOT" "$RUNNER_TEMP/err.txt" || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oracle-${{ matrix.part }}
+          path: |
+            ${{ runner.temp }}/out.txt
+            ${{ runner.temp }}/err.txt
