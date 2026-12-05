@@ -1108,7 +1108,8 @@ static void test_inline_data_read_bounds(void)
  * Suite 8: ext2fs_file_set_size2() on an inline-data file must succeed
  * for sizes which are not a multiple of the block size, and must zero
  * the inline bytes past the new end so that a later extension reads
- * back zeros.
+ * back zeros.  Growing past the space available inline must move the
+ * data to a block, as the kernel does, and keep the new size.
  */
 static void test_inline_data_set_size(void)
 {
@@ -1128,7 +1129,9 @@ static void test_inline_data_set_size(void)
 
 	/*
 	 * Part A: 50 bytes in i_block.  Shrink to 10, then grow to 50 and
-	 * to 700; everything past byte 10 must read back as zeros.
+	 * to 700, which moves the data to a block; everything past byte 10
+	 * must read back as zeros, and a write after the grow must not
+	 * change the size.
 	 */
 	init_reg_inode(fs, 12, EXT4_INLINE_DATA_FL, &inode);
 	retval = ext2fs_inline_data_init(fs, 12);
@@ -1165,9 +1168,17 @@ static void test_inline_data_set_size(void)
 
 	retval = ext2fs_file_set_size2(file, 700);
 	check_err("a_set_size_700", retval, 0);
-	check_u64("a_still_inline",
+	check_u64("a_not_inline_700",
 		  (ext2fs_file_get_inode(file)->i_flags &
-		   EXT4_INLINE_DATA_FL) != 0, 1);
+		   EXT4_INLINE_DATA_FL) != 0, 0);
+	retval = ext2fs_file_llseek(file, 0, EXT2_SEEK_SET, NULL);
+	check_err("a_seek_0_write", retval, 0);
+	retval = ext2fs_file_write(file, wbuf, 1, &written);
+	check_err("a_write_1", retval, 0);
+	check_u64("a_written_1", written, 1);
+	retval = ext2fs_file_get_lsize(file, &size);
+	check_err("a_get_lsize_700", retval, 0);
+	check_u64("a_size_700", size, 700);
 	retval = ext2fs_file_close(file);
 	check_err("a_close_rw", retval, 0);
 
@@ -1185,7 +1196,8 @@ static void test_inline_data_set_size(void)
 	/*
 	 * Part B: 100 bytes, spilling into the system.data EA.  Shrink to
 	 * 70 (still past i_block) and to 30 (back inside i_block), then
-	 * grow to 100; the EA must shrink with the file.
+	 * grow to 100, past the space left inline; the EA must shrink with
+	 * the file.
 	 */
 	init_reg_inode(fs, 13, EXT4_INLINE_DATA_FL, &inode);
 	retval = ext2fs_inline_data_init(fs, 13);
@@ -1213,6 +1225,9 @@ static void test_inline_data_set_size(void)
 
 	retval = ext2fs_file_set_size2(file, 100);
 	check_err("b_set_size_100", retval, 0);
+	check_u64("b_not_inline_100",
+		  (ext2fs_file_get_inode(file)->i_flags &
+		   EXT4_INLINE_DATA_FL) != 0, 0);
 	retval = ext2fs_file_close(file);
 	check_err("b_close_rw", retval, 0);
 
