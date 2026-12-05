@@ -22,7 +22,7 @@ sz() { stat -c 'size=%s blocks=%b' "$1"; }
 run() { echo "\$ $*"; "$@"; echo "[exit $?]"; }
 start() { # bs
   rm -f $IMG; mkdir -p $M
-  $MKE2FS -q -F -t ext4 -b $1 -I 256 -O inline_data $IMG 16M >/dev/null 2>&1 || $MKE2FS -F -t ext4 -b $1 -I 256 -O inline_data $IMG 16M
+  $MKE2FS -q -F -t ext4 -b $1 -I 256 -E root_owner=$(id -u):$(id -g) -O inline_data $IMG 16M >/dev/null 2>&1 || $MKE2FS -F -t ext4 -b $1 -I 256 -E root_owner=$(id -u):$(id -g) -O inline_data $IMG 16M
   $FUSE -f $IMG $M -o rw >$W/fuse.log 2>&1 &
   FPID=$!
   for i in $(seq 50); do mountpoint -q $M && break; sleep 0.2; done
