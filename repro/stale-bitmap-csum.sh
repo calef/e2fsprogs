@@ -18,13 +18,14 @@ printf 'hello from the oracle triage\n' > "$dir/payload"
 "$DEBUGFS" -w -R "write $dir/payload target" "$IMG"
 
 case $which in
-block) field="Block bitmap at" ;;
-inode) field="Inode bitmap at" ;;
+block) field="block bitmap at"; bit=1500 ;;
+inode) field="inode bitmap at"; bit=100 ;;
 *) echo "usage: $0 block|inode" >&2; exit 2 ;;
 esac
-blk=$("$DEBUGFS" -R "stats" "$IMG" 2>/dev/null | sed -n "s/.*$field \([0-9]*\).*/\1/p" | head -1)
-echo "== $which bitmap of group 0 is block $blk; flipping bit 2000 of it"
-"$DEBUGFS" -w -R "zap_block -b 2000 $blk" "$IMG"
+blk=$("$DEBUGFS" -R "stats" "$IMG" 2>/dev/null | sed -n "s/.*Group  0: .*$field \([0-9]*\).*/\1/p" | head -1)
+[ -n "$blk" ] || { echo "no $field in stats" >&2; exit 1; }
+echo "== $which bitmap of group 0 is block $blk; flipping bit $bit of it (a free entry)"
+"$DEBUGFS" -w -R "zap_block -b $bit $blk" "$IMG"
 
 for flags in "" "-n" "-c"; do
     echo "== debugfs $flags -R 'ls -p /'"
