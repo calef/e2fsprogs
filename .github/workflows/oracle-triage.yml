@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   reproducer:
+    if: false
     runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
@@ -62,13 +63,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: nifeos/nife
-          ref: ed1a33c12202574ea4f79be111a244be4c1543c4
+          ref: lane/ext4-oracle-refused-open-and-model-states
           path: nife
       - name: Packages and the detail patch
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq busybox-static btrfs-progs e2fsprogs qemu-system-x86 kmod
-          cd nife && patch -p1 < ../triage/repro/oracle-detail.patch
+          cd nife
           qemu-system-x86_64 --version | head -1; debugfs -V 2>&1 | head -1; uname -r
       - name: Build the oracle
         run: cd nife && cargo build --release --manifest-path tools/ext4_oracle/Cargo.toml --bin ext4_oracle_linux
@@ -85,7 +86,7 @@ jobs:
               $bin maturity "$RUNNER_TEMP/work" "$kernel" "/lib/modules/$(uname -r)" ${{ matrix.part }} 1 > "$RUNNER_TEMP/out.txt" 2> "$RUNNER_TEMP/err.txt" || echo "exit $?"
           fi
           cat "$RUNNER_TEMP/out.txt"
-          grep -E "readers:|wrong:|GOT" "$RUNNER_TEMP/err.txt" || true
+          grep -E "readers:|wrong:|refused" "$RUNNER_TEMP/err.txt" || true
       - if: always()
         uses: actions/upload-artifact@v4
         with:
