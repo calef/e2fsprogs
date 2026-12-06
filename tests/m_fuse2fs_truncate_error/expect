@@ -1,0 +1,2 @@
+truncate of an immutable file: EPERM
+file size after the failed truncate: 50

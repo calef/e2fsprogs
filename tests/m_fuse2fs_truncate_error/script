@@ -1,0 +1,135 @@
+FUSE2FS_EXE=../misc/fuse2fs
+FUSERMOUNT=
+for i in fusermount3 fusermount; do
+	if type $i > /dev/null 2>&1; then
+		FUSERMOUNT=$i
+		break
+	fi
+done
+
+if ! test -x $FUSE2FS_EXE; then
+	echo "$test_name: $test_description: skipped (no fuse2fs)"
+	return 0
+fi
+if ! test -w /dev/fuse || test -z "$FUSERMOUNT"; then
+	echo "$test_name: $test_description: skipped (no FUSE)"
+	return 0
+fi
+if ! type perl > /dev/null 2>&1; then
+	echo "$test_name: $test_description: skipped (no perl)"
+	return 0
+fi
+
+OUT=$test_name.log
+EXP=$test_dir/expect
+# Use the physical path: /proc/mounts lists the resolved path, which
+# differs from $PWD when the build directory is reached via a symlink.
+MNT=$(pwd -P)/$test_name.mnt
+FUSE_LOG=$test_name.fuse.tmp
+DEBUGFS_LOG=$test_name.debugfs.tmp
+fuse_pid=
+
+# Unmount and reap fuse2fs on every exit path.  If the unmount fails
+# (for example because something still holds the mount busy), kill
+# fuse2fs and detach the mount lazily so that wait cannot hang.
+fuse2fs_truncate_cleanup() {
+	if grep -q " $MNT " /proc/mounts 2> /dev/null; then
+		if ! $FUSERMOUNT -u $MNT > /dev/null 2>&1; then
+			test -n "$fuse_pid" && kill $fuse_pid 2> /dev/null
+			$FUSERMOUNT -u -z $MNT > /dev/null 2>&1
+		fi
+	elif test -n "$fuse_pid" && kill -0 $fuse_pid 2> /dev/null; then
+		kill $fuse_pid 2> /dev/null
+	fi
+	test -n "$fuse_pid" && wait $fuse_pid 2> /dev/null
+	fuse_pid=
+	rmdir $MNT 2> /dev/null
+}
+
+# test_one traps these signals to remove $TMPFILE and exit; do the same
+# after cleaning up, and put its trap back when we are done.
+trap 'fuse2fs_truncate_cleanup; rm -f $TMPFILE; exit 1' INT TERM HUP
+trap_restore() {
+	if [ "$SKIP_UNLINK" != "true" ]; then
+		trap 'rm -f $TMPFILE ; exit' 1 2 15
+	else
+		trap - INT TERM HUP
+	fi
+}
+
+rm -rf $MNT
+mkdir $MNT
+
+dd if=/dev/zero of=$TMPFILE bs=1k count=512 > /dev/null 2>&1
+$MKE2FS -q -F -o Linux -b 1024 $TMPFILE > /dev/null 2>&1
+
+# An immutable file can be created offline.  fuse2fs refuses to
+# truncate it with EPERM, but the kernel does not know about the flag
+# and passes the truncate(2) call down to fuse2fs.
+dd if=/dev/zero bs=50 count=1 2> /dev/null | tr '\0' A > $test_name.data.tmp
+$DEBUGFS -w -R "write $test_name.data.tmp f" $TMPFILE > $DEBUGFS_LOG 2>&1
+$DEBUGFS -w -R "set_inode_field /f flags 0x10" $TMPFILE >> $DEBUGFS_LOG 2>&1
+
+$FUSE2FS_EXE -f -o rw $TMPFILE $MNT > $FUSE_LOG 2>&1 &
+fuse_pid=$!
+tries=0
+while ! grep -q " $MNT " /proc/mounts 2> /dev/null; do
+	tries=$((tries + 1))
+	if test $tries -gt 50 || ! kill -0 $fuse_pid 2> /dev/null; then
+		break
+	fi
+	sleep 0.2
+done
+
+if ! grep -q " $MNT " /proc/mounts 2> /dev/null; then
+	fuse2fs_truncate_cleanup
+	echo "$test_name: $test_description: skipped (cannot mount)"
+	echo "--- fuse2fs log"
+	cat $FUSE_LOG
+	echo "--- debugfs log"
+	cat $DEBUGFS_LOG
+	rm -f $FUSE_LOG $DEBUGFS_LOG $test_name.data.tmp $TMPFILE
+	trap_restore
+	unset FUSE2FS_EXE FUSERMOUNT OUT EXP MNT FUSE_LOG DEBUGFS_LOG fuse_pid
+	unset tries i
+	unset -f fuse2fs_truncate_cleanup trap_restore
+	return 0
+fi
+
+# Use perl because truncate(2) on a path is what we want; truncate(1)
+# opens the file first, which fuse2fs refuses for a different reason.
+# Print the errno name rather than the message so that the result does
+# not depend on the locale.
+perl -e 'use Errno;
+	if (truncate($ARGV[0], 0)) { print "succeeded\n" }
+	elsif ($!{EPERM}) { print "EPERM\n" }
+	else { print 0 + $!, "\n" }' $MNT/f > $test_name.res.tmp 2>&1
+echo "truncate of an immutable file: $(cat $test_name.res.tmp)" > $OUT.new
+echo "file size after the failed truncate: $(wc -c < $MNT/f | tr -d ' ')" \
+	>> $OUT.new
+
+fuse2fs_truncate_cleanup
+sed -f $cmd_dir/filter.sed $OUT.new > $OUT
+
+rm -f $OUT.new $test_name.data.tmp $test_name.res.tmp $TMPFILE
+cmp -s $OUT $EXP
+status=$?
+
+if [ "$status" = 0 ] ; then
+	echo "$test_name: $test_description: ok"
+	touch $test_name.ok
+	rm -f $FUSE_LOG $DEBUGFS_LOG
+else
+	echo "$test_name: $test_description: failed"
+	diff $DIFF_OPTS $EXP $OUT > $test_name.failed
+	echo "--- fuse2fs log" >> $test_name.failed
+	cat $FUSE_LOG >> $test_name.failed
+	echo "--- debugfs log" >> $test_name.failed
+	cat $DEBUGFS_LOG >> $test_name.failed
+	rm -f $FUSE_LOG $DEBUGFS_LOG
+fi
+
+trap_restore
+unset FUSE2FS_EXE FUSERMOUNT OUT EXP MNT FUSE_LOG DEBUGFS_LOG fuse_pid
+unset tries i status
+unset -f fuse2fs_truncate_cleanup trap_restore
