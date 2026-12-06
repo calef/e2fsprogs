@@ -1,0 +1,70 @@
+name: confirm
+on:
+  push:
+    branches: [scratch/fuse2fs-truncate-confirm]
+jobs:
+  confirm:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [unpatched, fixed]
+    steps:
+      - uses: actions/checkout@v4
+      - name: deps
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libfuse3-dev fuse3 pkg-config gettext perl
+      - name: revert the fix in the unpatched tree
+        if: matrix.tree == 'unpatched'
+        run: |
+          sed -i '2625,2630s/return ret;/return err;/' misc/fuse2fs.c
+          git diff
+      - name: build
+        run: |
+          ./configure --enable-fuse2fs CFLAGS="-O2 -g -Wall" 2>&1 | tail -n 5
+          make -j4 V=1 CFLAGS_WARN="-Werror" >build.log 2>&1 || { tail -50 build.log; exit 1; }
+          ls -l misc/fuse2fs
+      - name: run the new test alone
+        run: |
+          ls -l /dev/fuse; id
+          make -C tests -j4 test_script >/dev/null 2>&1 || true
+          cd tests && ./test_script m_fuse2fs_truncate_error || true; echo "test exit $?"
+          cat m_fuse2fs_truncate_error.log; cat m_fuse2fs_truncate_error.failed 2>&1 || true
+      - name: full check
+        run: make -j8 check V=1 CFLAGS_WARN="-Werror" 2>&1 | tail -n 25 || true
+      - name: fixed tree, build dir reached through a symlink
+        if: matrix.tree == 'fixed'
+        run: |
+          ln -s "$PWD" "$RUNNER_TEMP/linkbuild"
+          cd "$RUNNER_TEMP/linkbuild/tests"
+          echo "PWD=$PWD physical=$(pwd -P)"
+          ./test_script m_fuse2fs_truncate_error
+          test -f m_fuse2fs_truncate_error.ok
+      - name: fixed tree, symlinked build dir with the old $PWD path (expect skip)
+        if: matrix.tree == 'fixed'
+        run: |
+          cp tests/m_fuse2fs_truncate_error/script "$RUNNER_TEMP/script.orig"
+          sed -i 's/^MNT=.*/MNT=$PWD\/$test_name.mnt/' tests/m_fuse2fs_truncate_error/script
+          grep -n '^MNT=' tests/m_fuse2fs_truncate_error/script
+          cd "$RUNNER_TEMP/linkbuild/tests"
+          ./test_script m_fuse2fs_truncate_error || true
+          cp "$RUNNER_TEMP/script.orig" /dev/null
+          cd "$GITHUB_WORKSPACE" && git checkout tests/m_fuse2fs_truncate_error/script
+      - name: fixed tree, unmount fails (cwd inside the mount); must not hang
+        if: matrix.tree == 'fixed'
+        run: |
+          cd tests
+          M="$(pwd -P)/m_fuse2fs_truncate_error.mnt"
+          ( while ! grep -q " $M " /proc/mounts; do sleep 0.01; done
+            cd "$M" && echo "holder: cwd inside mount" && exec sleep 25 ) &
+          holder=$!
+          start=$SECONDS
+          rc=0
+          timeout 20 ./test_script m_fuse2fs_truncate_error || rc=$?
+          echo "test exit $rc after $((SECONDS - start)) seconds"
+          grep " $M " /proc/mounts && echo "mount still listed" || echo "mount gone"
+          kill $holder 2>/dev/null || true
+          pkill sleep || true
+          test "$rc" != 124
+          test -f m_fuse2fs_truncate_error.ok
